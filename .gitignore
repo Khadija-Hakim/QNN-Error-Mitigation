@@ -7,3 +7,10 @@ venv/
 # never commit IBM credentials
 *.env
 qiskit-ibm.json
+# local run transcripts
+logs/
+# LaTeX build files (final_report/)
+*.aux
+*.log
+*.out
+*.synctex.gz

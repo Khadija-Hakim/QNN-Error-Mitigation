@@ -1,0 +1,394 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{quantikz2}
+\usepackage[hidelinks]{hyperref}
+\usepackage{cleveref}
+
+\newcommand{\Dprob}{D_{\mathrm{prob}}}
+\newcommand{\ZZ}{\langle Z_0\rangle}
+
+\begin{document}
+
+\title{From Simulator to Hardware: Evaluating Error Mitigation for Quantum Neural Network Inference\\[2pt]
+\large Final Report}
+
+\author{\IEEEauthorblockN{Khadija Hakim and Shamsa Batool}
+\IEEEauthorblockA{MS Artificial Intelligence\\
+Lahore University of Management Sciences (LUMS)\\
+Lahore, Pakistan}}
+
+\maketitle
+
+\begin{abstract}
+We measure how much a quantum neural network (QNN) trained on an ideal simulator loses when it runs, with frozen parameters, on noisy simulators and IBM quantum processors, and how much of the loss Twirled Readout Error eXtinction (TREX) and Zero-Noise Extrapolation (ZNE) recover. On binary Iris tasks the original two-qubit, 2-CX model keeps its ideal accuracy in every noise setting and on hardware. We show that, for this task and these noise types, accuracy cannot change, so we use the mean probability deviation $\Dprob$ and the signal attenuation of $\ZZ$ as primary metrics. Noise is clearly measurable at that level. We then vary qubits (2--8), feature maps, entanglement and inputs (PCA or the four raw Iris features). Across 39 architectures, attenuation rises with the executed two-qubit gate count (Spearman $\rho=0.68$--$0.97$). Mitigation follows the gate count: TREX removes 30--43\% of the bias on 2-CX circuits on hardware but only 6--8\% on circuits with 52--66 two-qubit gates, while ZNE does the reverse. TREX+ZNE is the most robust choice (33--64\% on hardware) at six times the shots. Eight-qubit models on standardised raw features gave the best accuracy (0.94 vs.\ 0.84 for the original model on Versicolor--Virginica, Holm-corrected $p=0.033$), and the best of them ran on \texttt{ibm\_fez} within 0.001 of the simulator's predicted $\Dprob$.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Quantum neural networks, error mitigation, TREX, zero-noise extrapolation, IBM Quantum, Qiskit.
+\end{IEEEkeywords}
+
+\section{Introduction}
+QNNs are usually developed on ideal simulators but are meant to run on noisy processors. Our synopsis asked how large the gap between the two is for a small variational classifier, and whether two error-mitigation methods, TREX for readout errors~\cite{vandenberg2022} and ZNE for gate errors~\cite{temme2017,kandala2019}, can close it. The Week-2 report had a working pipeline (data, baselines, a two-qubit QNN, Aer noise, a depth ablation), but every model and condition scored 100\%, and hardware, TREX and ZNE were still planned.
+
+This report completes the study. Its contributions are:
+\begin{itemize}
+\item an explanation of why accuracy cannot change on the original task, and a probability-level evaluation ($\Dprob$, signal attenuation) that can detect noise there (\cref{sec:why});
+\item our own TREX and ZNE implementation, unit-tested and run identically on Aer, a calibrated fake device and real hardware, plus a cross-check against IBM's built-in versions (\cref{sec:mit,sec:crosscheck});
+\item an architecture study prompted by the TA and the professor: 2--8 qubits, three feature maps, three entanglement topologies, and PCA vs.\ raw inputs, relating accuracy, noise and mitigation to the two-qubit gate count (\cref{sec:arch,sec:raw});
+\item six hardware mitigation runs on \texttt{ibm\_fez} and \texttt{ibm\_marrakesh}, from 2 to 66 executed two-qubit gates, and an IBM-runtime cross-check on \texttt{ibm\_kingston}, all logged with job IDs (\cref{tab:hwlog}).
+\end{itemize}
+
+\section{Research Questions and Hypothesis}\label{sec:rq}
+The synopsis posed one main question: \emph{How much classification performance does a simulator-trained QNN lose when executed on real quantum hardware, and to what extent can TREX and ZNE recover it?} The Week-2 report divided it into four:
+\begin{enumerate}
+\item[RQ1] How does noise affect the accuracy and output probabilities of a trained QNN?
+\item[RQ2] How does circuit depth influence performance under noise?
+\item[RQ3] To what extent can TREX and ZNE reduce readout and circuit noise?
+\item[RQ4] How do ideal and noisy simulator predictions compare with hardware?
+\end{enumerate}
+The hypothesis was that noise degrades the QNN's output and mitigation recovers part of it. By the stated falsification criteria, it is \emph{unsupported} if hardware shows no meaningful reduction relative to ideal simulation, or if TREX and ZNE do not improve on the unmitigated estimate beyond finite-shot variation. \Cref{sec:discussion} evaluates both criteria.
+
+\section{Related Work}
+Temme et al.~\cite{temme2017} introduced extrapolation to the zero-noise limit for short-depth circuits, and Kandala et al.~\cite{kandala2019} showed it extends what a superconducting processor can compute. We scale noise by global unitary folding, $U\to U(U^\dagger U)^k$~\cite{giurgica2020}. Van den Berg et al.~\cite{vandenberg2022} showed that twirling the readout reduces any readout error on an expectation value to a single multiplicative factor that a calibration circuit can remove. This is TREX. Our ZZ feature map follows Havl\'{i}\v{c}ek et al.~\cite{havlicek2019}. Our explanation of why encoding a feature on several qubits adds expressivity follows Schuld et al.~\cite{schuld2021}.
+
+\section{Methodology}
+
+\subsection{Data and Tasks}
+We use the scikit-learn Iris data, restricted to two classes. The original \emph{Setosa vs.\ Versicolor} task is linearly separable. We added the harder \emph{Versicolor vs.\ Virginica} task, where the classes overlap and accuracy is not saturated. Each task has 100 samples. All experiments use the same stratified five-fold cross-validation (shuffled, seed 42; 80 training and 20 test samples per fold). Preprocessing is fitted on the training part of each fold only. The default is StandardScaler followed by PCA, with one component per qubit. For the raw-feature experiment PCA is dropped and the four measurements are only standardised. They cannot be used unscaled: the encoding $\phi=\pi(\tanh x+1)/2$ saturates on values in centimetres, mapping sepal length, sepal width and petal length to angles between 2.77 and 3.14~rad for every flower, which destroys the information.
+
+\subsection{Baselines and Controls}
+Logistic Regression and an RBF-SVM are trained on the same fold-wise features. We also evaluate the QNN with all trainable angles set to zero (\emph{untrained control}), which shows how much of the accuracy comes from the encoding alone.
+
+\subsection{QNN Architectures}\label{sec:archdef}
+The original model (\cref{fig:circuit}(b) with $n=2$) is unchanged from Week~2. Two PCA features are encoded as $R_y(\phi_i)$ with $\phi_i=\pi(\tanh x_i+1)/2$. Each of $L=2$ layers applies $R_yR_z$ on each qubit and then CX$(0\!\to\!1)$, giving eight parameters. $P(\text{class }1)=P(q_0{=}1)$.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{circuits/architectures_overview.pdf}
+\caption{The architecture family. (a)~Feature maps. (b)~Every model: a feature map, then two trainable layers of $R_yR_z$ rotations and a CX pattern; only $q_0$ is measured. (c)~The three CX patterns. (d)~Inputs per qubit. The original model is $n=2$, \texttt{angle}, \texttt{linear}: $R_y(\phi_0),R_y(\phi_1)$, then twice $R_yR_z$ on each qubit and CX$(0\!\to\!1)$, 8 parameters and 2 CX.}
+\label{fig:circuit}
+\end{figure*}
+
+The generalised family (\cref{fig:circuit}) varies four things:
+(i)~\emph{qubits} $n\in\{2,3,4\}$ with PCA inputs, or $n\in\{4,8\}$ with raw inputs, where on 8 qubits qubit $q$ encodes feature $q \bmod 4$, so every feature is encoded twice;
+(ii)~\emph{feature map}: \texttt{angle} ($R_y$, the original), \texttt{z} ($H$, then $P(\phi_i)$), or \texttt{zz} (\texttt{z} followed by CX--$P(\varphi_{ij})$--CX on every entangled pair, with $\varphi_{ij}=(\pi-\phi_i)(\pi-\phi_j)/\pi$~\cite{havlicek2019});
+(iii)~\emph{entanglement} of the CX layer (and of the \texttt{zz} map): \texttt{linear}, \texttt{circular} or \texttt{full}, following Qiskit's \texttt{n\_local} conventions;
+(iv)~\emph{depth} $L=2$ with $2nL$ parameters.
+On 2 qubits the three topologies coincide, so the PCA grid has 21 distinct models and the raw grid 18. Encoding a feature on two qubits is not redundant: the model becomes a Fourier series with frequencies up to 2 in that feature instead of 1~\cite{schuld2021}.
+
+A structural property turns out to matter. Only $q_0$ is measured, and $Z_0$ commutes with every CX that has $q_0$ as control. With \texttt{linear} entanglement at depth $L$, only the features on qubits $0,\dots,L{-}1$ can influence the output. At $L=2$ the 3- and 4-qubit linear models therefore ignore two features. We verified this numerically for every architecture (\texttt{feature\_reach.csv}).
+
+\subsection{Training}
+For continuity with Week~2, the original model is trained with COBYLA under the same 100-evaluation budget. Its training log shows that this budget ended every fold before convergence. The architecture sweeps therefore use 1500 (PCA) or 3000 (raw) evaluations with three random restarts, keeping the lowest \emph{training} loss so that no test data is used. Sweep training uses a batched NumPy statevector simulator that agrees with Qiskit to $10^{-10}$ for every architecture (100 unit tests in total). Parameters are frozen after training. Every later condition evaluates the same circuits.
+
+\subsection{Execution Conditions}
+\begin{itemize}
+\item \emph{Ideal}: exact statevector, and ideal Aer with 1000 shots.
+\item \emph{Aer noise}: depolarising error $p_1$ after SX/X and $p_2$ after CX, plus readout error (\cref{tab:noise}). These values are illustrative stress settings, not device calibrations. We checked the transpiled circuits: they contain SX, RZ and CX, so gate noise is applied to every gate actually executed, which closes an open item from Week~2. \texttt{medium\_asym} has hardware-like asymmetric readout (1\% for $0\!\to\!1$, 5\% for $1\!\to\!0$).
+\item \emph{FakeTorino}: the calibration noise and connectivity of a real 133-qubit IBM device, simulated locally. Each qubit count uses one fixed, noise-aware chain of physical qubits. Non-chain topologies pay for their routing SWAPs.
+\item \emph{Hardware}: \texttt{ibm\_fez}, \texttt{ibm\_marrakesh} and \texttt{ibm\_kingston} (Heron processors), open plan. Device, date, qubits, gate counts, shots and job IDs are logged (\cref{tab:hwlog}).
+\end{itemize}
+
+\begin{table}[t]
+\caption{Aer noise settings (illustrative)}
+\label{tab:noise}
+\centering\small
+\begin{tabular}{lccc}
+\toprule
+Level & $p_1$ & $p_2$ & $p_{\text{readout}}$\\
+\midrule
+low & 0.001 & 0.005 & 0.01\\
+medium & 0.01 & 0.02 & 0.03\\
+high & 0.03 & 0.08 & 0.08\\
+very\_high & 0.05 & 0.15 & 0.15\\
+medium\_asym & 0.01 & 0.02 & 0.01 / 0.05\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Error Mitigation}\label{sec:mit}
+Both methods act on $\ZZ$, since $P(\text{class }1)=(1-\ZZ)/2$.
+
+\textbf{TREX.} Every circuit is also run with an X gate before measurement, and that outcome is flipped back. Averaging the plain and flipped results turns any readout error, including asymmetric error, into one factor: $\ZZ_{\text{meas}} = f\,\ZZ$. A gate-free $\ket{0}$ calibration circuit measures $f$, and the estimate is $\ZZ_{\text{meas}}/f$. If routing moves the readout to a different physical qubit, $f$ must be calibrated on that qubit. A hardware run exposed this bug in our pipeline (\cref{sec:hw}), and the fixed code calibrates every physical readout qubit.
+
+\textbf{ZNE.} Global folding $U\to U(U^\dagger U)^k$ gives noise factors $\lambda\in\{1,3,5\}$. Barriers stop the transpiler from cancelling the folds. $\ZZ(\lambda)$ is extrapolated to $\lambda=0$ linearly (main result) and by Richardson extrapolation. After routing, the executed two-qubit count grows by somewhat less than $3\times$ and $5\times$ (e.g.\ 52/135/227 on \texttt{ibm\_fez}), so linear extrapolation in the nominal $\lambda$ slightly under-corrects.
+
+\textbf{Cost.} With $S$ shots per circuit, a sample costs $S$ shots raw, $2S$ with TREX, $3S$ with ZNE and $6S$ with TREX+ZNE. Every method is computed from the same 122-circuit job: 20 samples $\times$ 3 factors $\times$ 2 (plain, flipped), plus 2 calibration circuits, at $S=1000$.
+
+\subsection{Metrics}
+\begin{itemize}
+\item \emph{Classification}: accuracy, precision, recall, F1, log-loss and ROC-AUC, with class 1 as positive.
+\item \emph{Probability deviation}: $\Dprob=\frac1M\sum_j|p_j^{\text{cond}}-p_j^{\text{ideal}}|$ (Week-2 Eq.~7), with a 95\% bootstrap interval. $\Dprob$ includes shot noise: at 1000 shots and with no device noise it is already 0.0015 (Setosa--Versicolor) or 0.0089 (Versicolor--Virginica) on fold~1.
+\item \emph{Signal attenuation} $1-f$: $f$ is the least-squares slope through the origin of noisy on ideal $\ZZ$, so $f=1$ means no attenuation. Unlike $\Dprob$, it does not depend on how confident the model is.
+\item \emph{Bias reduction}: $1-\Dprob^{\text{mit}}/\Dprob^{\text{raw}}$.
+\item \emph{Cost}: shots per sample, and QPU seconds as reported by IBM.
+\item \emph{Paired tests}: architecture comparisons use the same 100 test samples, an exact McNemar test, and Holm correction over all architectures compared~\cite{holm1979}.
+\end{itemize}
+
+\begin{table*}[t]
+\caption{Hardware log (all runs on IBM Heron processors; 1000 shots per circuit)}
+\label{tab:hwlog}
+\centering\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llllllr}
+\toprule
+Date & Device & Model / task & Physical qubits & 2q gates ($\lambda{=}1$/3/5) & Job ID & QPU s\\
+\midrule
+29 Nov & ibm\_fez & q2 original, Setosa--Versicolor & 23--24 & 2 / 6 / 10 & dc5pi1eq4uuc73aal4g0 & 34\\
+29 Nov & ibm\_fez & q2 original, Versicolor--Virginica & 23--24 & 2 / 6 / 10 & dc5pi92nj2vs73dls5gg & 34\\
+4 Dec & ibm\_marrakesh & q2 original, Versicolor--Virginica & 56--43 & 2 / 6 / 10 & dc91c3caia7s73ep5e80 & 35\\
+4 Dec & ibm\_marrakesh & q4 zz full, run 1 (faulty qubit 73) & 73--72--71--70 & 66 / 189 / 318 & dc91cv06hquc73a5agr0 & 37\\
+4 Dec & ibm\_marrakesh & q4 zz full, run 2 (qubit 73 excluded) & 87--97--107--108 & 66 / 189 / 318 & dc9203247qes73biten0 & 37\\
+5 Dec & ibm\_fez & q8 raw z circular, Versicolor--Virginica & 124--123--136--143--144--145--146--147 & 52 / 135 / 227 & dc9sq9o6hquc73a6k0m0 & 35\\
+5 Dec & ibm\_kingston & IBM built-in TREX/ZNE, q2, both tasks & 149--148 & 2 & 6 jobs (\cref{sec:crosscheck}) & 40\\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\section{Results}
+
+\subsection{Why Accuracy Does Not Move on the Original Task}\label{sec:why}
+On Setosa--Versicolor, Logistic Regression, RBF-SVM and the QNN all reach 1.00 accuracy, F1 and AUC, as in Week~2. So does the \emph{untrained} QNN: the encoding alone separates the classes. Noise cannot change this. A symmetric readout error $e$ gives $p_{\text{meas}}-\tfrac12=(1-2e)(p-\tfrac12)$, and depolarising noise contracts $\ZZ$ in the same way. Both pull $p$ towards $0.5$ but never across it. A prediction can therefore flip only through shot noise or an asymmetric error, and the trained model's smallest margin $|p-0.5|$ is 0.43 on average per fold. The 100\% results reported in Week~2 were correct, but they could not test the hypothesis. On Versicolor--Virginica the QNN reaches $0.84\pm0.11$ (F1 0.82, AUC 0.96), against 0.89 for Logistic Regression, 0.88 for the RBF-SVM and 0.80 for the untrained control.
+
+\subsection{Noise in Simulation (RQ1)}
+\Cref{fig:noise} and \cref{tab:noisesim} show that the frozen model's outputs move steadily with noise strength, while accuracy stays within $\pm0.02$ of ideal on both tasks. Log-loss carries the same signal: on Versicolor--Virginica it rises from 0.29 (ideal) to 0.32 (medium) and 0.49 (very high noise). The asymmetric readout of \texttt{medium\_asym} adds little $\Dprob$ beyond symmetric medium noise. Apart from shot noise, asymmetric readout is the only effect that can flip a prediction.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/noise_dprob.png}
+\caption{$\Dprob$ of the frozen original model under each condition (mean $\pm$ std over 5 folds, 1000 shots). Accuracy is unchanged throughout (\cref{tab:noisesim}).}
+\label{fig:noise}
+\end{figure}
+
+\begin{table}[t]
+\caption{Original model under Aer noise (5-fold means)}
+\label{tab:noisesim}
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccc}
+\toprule
+& \multicolumn{2}{c}{Setosa--Versicolor} & \multicolumn{2}{c}{Versicolor--Virginica}\\
+Condition & Acc. & $\Dprob$ & Acc. & $\Dprob$\\
+\midrule
+Ideal (exact) & 1.00 & 0 & 0.84 & 0\\
+Ideal, 1000 shots & 1.00 & 0.002 & 0.85 & 0.008\\
+Low & 1.00 & 0.017 & 0.83 & 0.015\\
+Medium & 1.00 & 0.064 & 0.84 & 0.046\\
+High & 1.00 & 0.180 & 0.84 & 0.127\\
+Very high & 1.00 & 0.289 & 0.83 & 0.205\\
+Medium, asym.\ readout & 1.00 & 0.066 & 0.86 & 0.049\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Depth and Architecture (RQ2, TA Feedback)}\label{sec:arch}
+\textbf{Depth.} In the depth ablation ($L=1,2,3$, i.e.\ 1, 2, 3 CX and transpiled depth 6, 11, 16), medium-noise $\Dprob$ rises from 0.049 to 0.065 to 0.082 on Setosa--Versicolor, and from 0.040 to 0.046 to 0.059 on Versicolor--Virginica. Accuracy does not change. Depth costs fidelity without improving accuracy on these tasks.
+
+\textbf{Accuracy vs.\ CX count.} \Cref{fig:archacc} shows ideal accuracy for the 21 PCA architectures. Accuracy is not a function of the CX count (Spearman $\rho=0.29$, $p=0.20$ on Versicolor--Virginica; $-0.36$ on Setosa--Versicolor). Two effects explain the pattern:
+\begin{itemize}
+\item \emph{Light cone.} The 3- and 4-qubit \texttt{linear} angle and z models make predictions \emph{identical} to the 2-qubit model's (0 samples gained or lost), because features $x_2,x_3$ cannot reach the readout.
+\item \emph{Feature map.} The \texttt{zz} map with every feature reaching the readout is the only change that helps: 0.90--0.93 on Versicolor--Virginica. q4 zz full reaches 0.93 (10 samples gained, 1 lost; $p=0.012$), but this is not significant after Holm correction ($p=0.23$). These models are also less well calibrated (log-loss 0.38--0.43 vs.\ 0.29). On the separable task the zz map \emph{hurts} (0.90--0.96 for most zz variants vs.\ 1.00; zz linear is significantly worse, Holm $p=0.04$).
+\end{itemize}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.86\textwidth]{figures/arch_accuracy_vs_cx.png}
+\caption{Ideal test accuracy (mean $\pm$ std, 5 folds) against logical CX count for the 21 PCA architectures. Dashed line: Logistic Regression.}
+\label{fig:archacc}
+\end{figure*}
+
+\textbf{More CX means more noise.} Attenuation of $\ZZ$ rises with the executed two-qubit count: $\rho=0.78$ (Aer) and $0.89$ (FakeTorino) on Versicolor--Virginica, and $0.81$ and $0.85$ on Setosa--Versicolor, all $p<10^{-4}$. On real connectivity, routing dominates: on 4 qubits, circular entanglement costs nearly as many two-qubit gates as full (32 vs.\ 36), and q4 zz circular (52 gates) is the noisiest PCA model.
+
+\subsection{Raw Features and 8 Qubits (Professor's Feedback)}\label{sec:raw}
+\Cref{fig:raw} and \cref{tab:raw} compare the four standardised raw features on 4 and 8 qubits with the PCA models. The 4-qubit raw models run exactly the same circuits as the 4-qubit PCA models, so \emph{raw vs.\ PCA} is a paired test with only the input changed.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.86\textwidth]{figures/arch_raw_accuracy_vs_cx.png}
+\caption{Raw-feature experiment: ideal accuracy against logical CX. Left: 4-qubit PCA models (reference); middle: the same circuits on the four raw features; right: 8 qubits, every feature encoded twice.}
+\label{fig:raw}
+\end{figure*}
+
+\begin{table}[t]
+\caption{Selected raw-feature models, Versicolor--Virginica. Holm $p$: McNemar test vs.\ the original model, corrected over 18 models. Attenuation on FakeTorino.}
+\label{tab:raw}
+\centering\small
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{lrcccr}
+\toprule
+Model & CX & Acc. & +/$-$ vs.\ orig. & Holm $p$ & Atten.\\
+\midrule
+Original (q2, PCA) & 2 & 0.84 & -- & -- & 0.03\\
+raw q4 angle linear & 6 & 0.71 & 3 / 16 & 0.07 & 0.01\\
+raw q4 angle circular & 8 & 0.92 & 10 / 2 & 0.39 & 0.14\\
+raw q4 zz full & 24 & 0.80 & 7 / 11 & 1.0 & 0.17\\
+raw q8 angle circular & 16 & 0.93 & 11 / 2 & 0.27 & 0.27\\
+\textbf{raw q8 z circular} & 16 & \textbf{0.94} & \textbf{10 / 0} & \textbf{0.033} & 0.26\\
+raw q8 zz full & 112 & 0.84 & 10 / 10 & 1.0 & \textbf{0.80}\\
+Logistic Regression & & 0.89 & & &\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Four findings:
+\begin{enumerate}
+\item \emph{Raw features help only if they reach the readout.} With linear entanglement, the two qubits that reach $q_0$ carry sepal length and sepal width, the two weakest features, so raw linear models fall to 0.70--0.71. They are significantly worse than their PCA twins, because PCA concentrates the information in the first two components.
+\item \emph{Raw features with circular entanglement give the best models of the project.} q8 z circular reaches 0.94 (10 gained, 0 lost) and is the first model significant after Holm correction ($p=0.033$). The raw angle and z circular models (0.90--0.94, 8--16 CX) match or beat Logistic Regression (0.89), and the 8-qubit ones match or exceed the best PCA model (0.93, which needed 24 CX) with 16 CX. They are also better calibrated (log-loss 0.34--0.40 vs.\ 0.38). This is still the best of 39 configurations evaluated on the same folds, so we treat the ranking as exploratory.
+\item \emph{Eight qubits did not significantly beat four on the same inputs.} The best case is z circular, 0.94 vs.\ 0.90 (4 gained, 0 lost, $p=0.13$). zz circular became significantly \emph{worse} (0.79 vs.\ 0.91, $p=0.012$), and its 32-parameter training never converged within 3000 evaluations. Full entanglement also under-performs with raw inputs (0.73--0.80) for reasons we did not establish. One untested hypothesis is the strong correlation between raw inputs (petal length vs.\ width, $r=0.82$).
+\item \emph{Noise keeps growing with gate count.} The trend now spans 2 to 358 two-qubit gates ($\rho=0.97$ on FakeTorino, $p<10^{-9}$). q8 zz full loses 80\% of its signal, and TREX+ZNE removes only 4--5\% of its bias: after folding to 1074 and 1790 gates, too little signal remains to extrapolate. On Setosa--Versicolor, raw inputs cost a little accuracy where the light cone or full entanglement limits the model (0.90--0.94 vs.\ 1.00), while q8 angle circular and q8 zz full reach 1.00.
+\end{enumerate}
+
+\subsection{Hardware (RQ4)}\label{sec:hw}
+\Cref{tab:hw} and \cref{fig:hw} collect every hardware mitigation run. All use fold~1 (20 samples, 10 per class).
+
+\begin{table*}[t]
+\caption{Hardware results, fold 1 (20 test samples). $\Dprob$ vs.\ the exact ideal output (bias reduction vs.\ raw in brackets). Signal kept = $f$ at $\lambda=1/3/5$. FakeTorino: simulator prediction of raw $\Dprob$ for the same circuits.}
+\label{tab:hw}
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrcccccccc}
+\toprule
+Model, task & Device & 2q & Signal kept & Ideal acc. & Raw acc. & Raw $\Dprob$ & TREX & ZNE (linear) & TREX+ZNE & FakeTorino\\
+\midrule
+q2, Set.--Vers. & fez & 2 & 0.98 / 0.96 / 0.95 & 1.00 & 1.00 & 0.0099 & 0.0060 ($-$40\%) & 0.0080 ($-$19\%) & \textbf{0.0036 ($-$64\%)} & 0.015\\
+q2, Vers.--Virg. & fez & 2 & 0.97 / 0.94 / 0.95 & 0.95 & 0.95 & 0.0158 & 0.0089 ($-$43\%) & 0.0169 (+7\%) & 0.0091 ($-$42\%) & 0.016\\
+q2, Vers.--Virg. & marrakesh & 2 & 0.97 / 0.94 / 0.91 & 0.95 & 0.95 & 0.0170 & 0.0119 ($-$30\%) & 0.0132 ($-$23\%) & 0.0086 ($-$50\%) & 0.016\\
+q8 raw z circ., Vers.--Virg. & fez & 52 & 0.78 / 0.60 / 0.43 & 0.95 & 0.95 & 0.0621 & 0.0584 ($-$6\%) & 0.0480 ($-$23\%) & 0.0419 ($-$33\%) & 0.061\\
+q4 zz full, Vers.--Virg., run 2 & marrakesh & 66 & 0.63 / 0.34 / 0.15 & 0.90 & 0.90 & 0.0814 & 0.0749 ($-$8\%) & 0.0574 ($-$29\%) & 0.0526 ($-$35\%) & 0.029\\
+q4 zz full, run 1 (faulty qubit) & marrakesh & 66 & 0.10 / 0.04 / $-$0.01 & 0.90 & 0.70 & 0.1866 & invalid & 0.1804 ($-$3\%) & invalid & 0.029\\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.82\textwidth]{figures/hardware_summary.png}
+\caption{All hardware runs. (a) Signal kept at noise factor 1 against executed two-qubit gates; the open marker is the run on a faulty qubit. (b) Bias reduction of each method per healthy run, ordered by gate count. TREX's benefit falls and ZNE's rises with the number of two-qubit gates.}
+\label{fig:hw}
+\end{figure*}
+
+\begin{itemize}
+\item \textbf{Accuracy.} On every healthy run, raw hardware accuracy equals ideal accuracy. The two mitigated 1.00 values for q8 come from one sample near $p=0.5$ crossing the threshold, not from a real gain.
+\item \textbf{Probability level.} Raw $\Dprob$ of the original model is 0.010--0.017, about 1.8--6.6 times the shot-noise floor, and 3\% of its signal is lost. With 52 and 66 two-qubit gates, $\Dprob$ rises to 0.062 and 0.081 and 22\% and 37\% of the signal is lost: the TA's ``more CX, more noise'' measured on hardware.
+\item \textbf{Simulator vs.\ hardware.} FakeTorino predicted the original model (0.016 vs.\ 0.016--0.017) and the 8-qubit model (0.061 vs.\ 0.062) well. It underestimated q4 zz full by $2.8\times$ (0.029 vs.\ 0.081). Simulator results are therefore good for trends, but device-specific errors can dominate.
+\item \textbf{Qubit choice matters as much as architecture.} In run~1 of q4 zz full, qubit 73 read ``1'' about 72\% of the time whatever was prepared, despite a listed readout error of 0.35\%. The neighbouring data qubit had $T_2=18\,\mu$s. Signal was lost at $\lambda=1$ (accuracy 0.90$\to$0.70), and ZNE could not help. This run also exposed the TREX calibration bug of \cref{sec:mit}: routing moved the readout to qubit 70 while calibration was read on 73. Re-running on healthy qubits (run~2) restored the ideal accuracy.
+\end{itemize}
+
+\subsection{Mitigation vs.\ Gate Count (RQ3)}
+The simulator sweep over 21 PCA architectures predicted the hardware pattern of \cref{fig:hw}(b):
+\begin{itemize}
+\item \emph{TREX} is worth less as two-qubit gates are added (Spearman $\rho=-0.80$ to $-0.92$ across backends and tasks; \cref{fig:mitsweep}), because readout error stays fixed while gate error grows.
+\item \emph{ZNE} on FakeTorino is worth more as gates are added ($\rho=+0.82$ and $+0.59$). On 2--6 gate circuits it often does nothing or harm, because extrapolation amplifies shot noise more than it removes the small gate error.
+\item \emph{TREX+ZNE} is the most robust: median bias reduction 49--70\% in simulation, with the 95\% interval clearly below raw for 12/21 and 18/21 architectures on FakeTorino and 21/21 under Aer.
+\end{itemize}
+On hardware, TREX removes 30--43\% on the 2-CX model but 6--8\% at 52--66 gates, where the calibration $\ZZ$ was 0.975--0.995. ZNE removes $-7$ to $+23\%$ at 2 CX but 23--29\% at 52--66 gates. In three of the five healthy runs the TREX+ZNE 95\% interval does not overlap the raw one. In the other two (q2, Versicolor--Virginica) the mitigated $\Dprob$ of 0.009 equals the shot-noise floor (0.0089), so no further reduction is measurable without more shots.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.78\textwidth]{figures/arch_mitigation_reduction_vs_2q.png}
+\caption{Simulator sweep (fold 1, 21 PCA architectures): bias reduction of TREX, ZNE and TREX+ZNE against executed two-qubit gates, with least-squares trends.}
+\label{fig:mitsweep}
+\end{figure*}
+
+\textbf{Cost (synopsis metrics).} \Cref{tab:cost} gives shot cost and QPU time. QPU time per method is apportioned from the measured 34--37~s per 122-circuit job in proportion to the circuits each method uses. Shots, not circuit depth, dominate QPU time at these sizes: the 8-qubit job (604-layer circuits at $\lambda=5$) took 35~s, the same as the 2-qubit job. On the simulator side, training took about 5~s per fold for the original model (100 evaluations), and 0.3--8~min per architecture in the sweeps (5 folds, 3 restarts).
+
+\begin{table}[t]
+\caption{Cost per 20-sample fold on hardware ($S=1000$)}
+\label{tab:cost}
+\centering\small
+\begin{tabular}{lccc}
+\toprule
+Method & Shots / sample & Circuits & QPU s (approx.)\\
+\midrule
+Raw & $S$ & 20 & 6\\
+TREX & $2S$ & 42 & 12\\
+ZNE (linear) & $3S$ & 60 & 17\\
+TREX + ZNE & $6S$ & 122 & 35\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Cross-check with IBM's Built-in TREX/ZNE}\label{sec:crosscheck}
+We repeated the comparison with IBM's own implementation (EstimatorV2 with \texttt{measure\_mitigation} or \texttt{zne\_mitigation}, $\lambda\in\{1,3,5\}$, linear), on \texttt{ibm\_kingston} with a class-balanced subset of 10 samples. The 29 Nov attempt had used an all-class-0 subset, which made precision, recall and F1 undefined; it is superseded. \Cref{tab:cross} shows our implementation on the same 10 samples (from the 29 Nov \texttt{ibm\_fez} run). The two agree closely on Versicolor--Virginica, and the pattern is the same on both tasks: TREX does the work on this 2-CX circuit and ZNE adds little. IBM's TREX removed more on Setosa--Versicolor, where \texttt{ibm\_kingston}'s raw error was also larger. With different devices and dates, this is a consistency check, not a head-to-head comparison.
+
+\begin{table}[t]
+\caption{$\Dprob$ on the same 10 samples: IBM built-in (ibm\_kingston, 5 Dec) vs.\ our implementation (ibm\_fez, 29 Nov)}
+\label{tab:cross}
+\centering\small
+\begin{tabular}{llcc}
+\toprule
+Task & Method & IBM built-in & Ours\\
+\midrule
+\multirow{3}{*}{Set.--Vers.} & raw & 0.0148 & 0.0082\\
+& TREX & 0.0022 ($-$85\%) & 0.0052 ($-$37\%)\\
+& ZNE & 0.0118 ($-$20\%) & 0.0067 ($-$18\%)\\
+\midrule
+\multirow{3}{*}{Vers.--Virg.} & raw & 0.0176 & 0.0168\\
+& TREX & 0.0085 ($-$52\%) & 0.0092 ($-$45\%)\\
+& ZNE & 0.0181 (+3\%) & 0.0182 (+8\%)\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion}\label{sec:discussion}
+\textbf{Hypothesis, criterion 1 (hardware reduces performance).} For classification accuracy, the hypothesis is \emph{not supported}. On every healthy run, raw hardware accuracy equals ideal accuracy, and \cref{sec:why} shows why it cannot drop much for confident predictions. At the probability level it is \emph{supported}: hardware $\Dprob$ lies well above the shot-noise floor, and the loss grows with circuit size (3\% of the signal at 2 two-qubit gates, 37\% at 66). The only accuracy loss we observed came from a faulty qubit.
+
+\textbf{Criterion 2 (mitigation beyond shot variation).} \emph{Supported for TREX+ZNE}, whose interval clears the raw one in 3 of 5 healthy runs and reaches the shot-noise floor in the other two. Neither method alone is reliable across circuit sizes. Which one pays off depends on the two-qubit gate count. This is the main practical finding: readout mitigation suffices for very shallow circuits, extrapolation becomes necessary as gates accumulate, and beyond a few hundred two-qubit gates (q8 zz full) too little signal is left for either.
+
+\textbf{RQ1--RQ4.} (1)~Noise compresses the QNN's probabilities towards 0.5 in proportion to its strength, without changing accuracy (\cref{tab:noisesim}). (2)~Depth, and more generally the executed two-qubit count, drives the noise ($\rho=0.68$--$0.97$ across sweeps, backends and tasks). Added entanglement improves accuracy only when it brings new features into the readout's light cone. (3)~On hardware, TREX removes 6--43\% and ZNE $-7$ to $+29\%$ of the bias, depending on gate count, and together they remove 33--64\%. (4)~A calibrated fake backend predicts hardware well for most circuits, but a single bad qubit or calibration drift can make it wrong by a factor of 3.
+
+\textbf{Changes from the synopsis and Week-2 report.} \Cref{tab:plan} maps every planned item to its outcome. Beyond the plan, we added a second, harder task, made $\Dprob$ and attenuation the primary noise metrics, added the untrained control, and extended the study from one 2-qubit circuit to 39 architectures of up to 8 qubits, following the TA's and the professor's feedback. The original model and its 100-evaluation training were kept unchanged so that the Week-2 results remain comparable; they reproduce exactly.
+
+\begin{table}[t]
+\caption{Week-2 planned work and outcome}
+\label{tab:plan}
+\centering\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.36\columnwidth}>{\raggedright\arraybackslash}p{0.56\columnwidth}}
+\toprule
+Planned & Outcome\\
+\midrule
+1. Probability-level analysis & Per-sample $p$ saved; $\Dprob$ with CIs, attenuation (\cref{tab:noisesim})\\
+2. Noise-model validation & Executed gates checked (SX, RZ, CX all noisy); stress levels added\\
+3. IBM hardware execution & 7 runs, 3 devices, job IDs logged (\cref{tab:hwlog})\\
+4. TREX & Implemented, unit-tested, on hardware; IBM cross-check\\
+5. ZNE & Folding $\lambda{=}1,3,5$, linear + Richardson, on hardware\\
+6. Final evaluation incl.\ shots, time & \Cref{tab:hw,tab:cost}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Limitations}
+\begin{itemize}
+\item \emph{Small data.} Iris gives 100 test predictions per task, so accuracy differences of a few points are within noise. Architecture rankings come from 39 configurations on the same folds, so selection is optimistic; confirming the best model needs nested cross-validation or new data.
+\item \emph{Mitigation sample.} Mitigation was evaluated on fold~1 (20 samples), not on all folds.
+\item \emph{Hardware snapshots.} Each hardware configuration was run once, on one device, at one time. Device noise drifts, and run 1 vs.\ run 2 shows that the choice of qubits alone can change the result several-fold.
+\item \emph{Simulator noise.} The Aer settings are illustrative. FakeTorino is a calibration snapshot of a different device from the ones we used.
+\item \emph{ZNE extrapolation.} After routing, folded circuits scale by somewhat less than the nominal factors, so linear extrapolation in $\lambda$ under-corrects slightly.
+\end{itemize}
+
+\section{Conclusion}
+A simulator-trained QNN kept its accuracy on IBM hardware in every healthy run, but its output probabilities were measurably degraded, and the degradation grew with the number of two-qubit gates (3\% of the signal at 2 gates, 22--37\% at 52--66). TREX+ZNE recovered 33--64\% of this bias, reaching the shot-noise floor for the original circuit, at six times the shot cost. The more useful result is \emph{which} method to use: readout mitigation for shallow circuits, extrapolation as gates accumulate. Our simulator sweep predicted this crossover, and hardware confirmed it. Larger models can be more accurate (0.94 with 8 qubits and raw features), but only when entanglement brings the informative features into the readout's light cone, and every added gate costs fidelity that mitigation only partly recovers.
+
+\section*{Reproducibility}
+Code, results (CSV per run, including counts and job IDs) and figures are in the project repository. Its README lists the exact command for every experiment in this report; \texttt{python -m pytest tests} runs the 100 unit tests.
+
+\begin{thebibliography}{9}
+\bibitem{temme2017} K.~Temme, S.~Bravyi, and J.~M.~Gambetta, ``Error mitigation for short-depth quantum circuits,'' \emph{Phys. Rev. Lett.}, vol.~119, no.~18, Art.~no.~180509, Nov.~2017, doi: 10.1103/PhysRevLett.119.180509.
+\bibitem{kandala2019} A.~Kandala, K.~Temme, A.~D.~C\'{o}rcoles, A.~Mezzacapo, J.~M.~Chow, and J.~M.~Gambetta, ``Error mitigation extends the computational reach of a noisy quantum processor,'' \emph{Nature}, vol.~567, pp.~491--495, Mar.~2019, doi: 10.1038/s41586-019-1040-7.
+\bibitem{vandenberg2022} E.~van den Berg, Z.~K.~Minev, and K.~Temme, ``Model-free readout-error mitigation for quantum expectation values,'' \emph{Phys. Rev. A}, vol.~105, Art.~no.~032620, Mar.~2022, doi: 10.1103/PhysRevA.105.032620.
+\bibitem{giurgica2020} T.~Giurgica-Tiron, Y.~Hindy, R.~LaRose, A.~Mari, and W.~J.~Zeng, ``Digital zero noise extrapolation for quantum error mitigation,'' in \emph{Proc. IEEE Int. Conf. Quantum Comput. Eng. (QCE)}, 2020, pp.~306--316.
+\bibitem{havlicek2019} V.~Havl\'{i}\v{c}ek, A.~D.~C\'{o}rcoles, K.~Temme, A.~W.~Harrow, A.~Kandala, J.~M.~Chow, and J.~M.~Gambetta, ``Supervised learning with quantum-enhanced feature spaces,'' \emph{Nature}, vol.~567, pp.~209--212, Mar.~2019.
+\bibitem{schuld2021} M.~Schuld, R.~Sweke, and J.~J.~Meyer, ``Effect of data encoding on the expressive power of variational quantum-machine-learning models,'' \emph{Phys. Rev. A}, vol.~103, Art.~no.~032430, Mar.~2021.
+\bibitem{holm1979} S.~Holm, ``A simple sequentially rejective multiple test procedure,'' \emph{Scand. J. Statist.}, vol.~6, no.~2, pp.~65--70, 1979.
+\end{thebibliography}
+
+\end{document}

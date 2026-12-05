@@ -1,0 +1,103 @@
+% Overview of the QNN architecture family (src/architectures.py).
+% Build: pdflatex architectures_overview.tex   (standalone; included in final_report.tex)
+\documentclass[border=4pt]{standalone}
+\usepackage{amsmath}
+\usepackage{tikz}
+\usetikzlibrary{quantikz2}
+\usepackage{xcolor}
+\usepackage{multirow}
+\definecolor{fm}{HTML}{257de0}
+\definecolor{ans}{HTML}{00b894}
+\definecolor{ink2}{HTML}{666666}
+\newcommand{\panel}[1]{\textbf{\small #1}}
+\begin{document}
+\begin{tabular}{@{}l@{\hspace{14pt}}l@{}}
+% ---------------- (a) feature maps ----------------
+\begin{minipage}[t]{9.4cm}
+\panel{(a) Feature maps} {\small (shown for one qubit, or one entangled pair $i,j$)}\\[4pt]
+\begin{tabular}{@{}l@{\hspace{6pt}}l@{}}
+\raisebox{2pt}{\small\texttt{angle}} &
+\begin{quantikz}[row sep=0.15cm, column sep=0.2cm]
+\lstick{$q_i$} & \gate[style={fill=fm!15}]{R_y(\phi_i)} &
+\end{quantikz}\\[2pt]
+\raisebox{2pt}{\small\texttt{z}} &
+\begin{quantikz}[row sep=0.15cm, column sep=0.2cm]
+\lstick{$q_i$} & \gate[style={fill=fm!15}]{H} & \gate[style={fill=fm!15}]{P(\phi_i)} &
+\end{quantikz}\\[2pt]
+\raisebox{12pt}{\small\texttt{zz}} &
+\begin{quantikz}[row sep=0.15cm, column sep=0.2cm]
+\lstick{$q_i$} & \gate[style={fill=fm!15}]{H} & \gate[style={fill=fm!15}]{P(\phi_i)} & \ctrl{1} & & \ctrl{1} & \\
+\lstick{$q_j$} & \gate[style={fill=fm!15}]{H} & \gate[style={fill=fm!15}]{P(\phi_j)} & \targ{} & \gate[style={fill=fm!15}]{P(\varphi_{ij})} & \targ{} &
+\end{quantikz}
+\end{tabular}\\[3pt]
+{\footnotesize $\phi_i=\pi(\tanh x_i+1)/2$,\quad $\varphi_{ij}=(\pi-\phi_i)(\pi-\phi_j)/\pi$.\\
+\texttt{zz}: the CX--$P$--CX block is applied to every pair $(i,j)$ of the\\
+entanglement pattern in (c), so it adds 2 CX per pair.}
+\end{minipage}
+&
+% ---------------- (b) trainable layer ----------------
+\begin{minipage}[t]{9.4cm}
+\panel{(b) Full circuit: feature map, then $L=2$ trainable layers}\\[4pt]
+\resizebox{9.2cm}{!}{%
+\begin{quantikz}[row sep=0.18cm, column sep=0.18cm]
+\lstick{$\ket{0}_{q_0}$} & \gate[4,style={fill=fm!15}]{\shortstack{feature\\map}} & \gate[style={fill=ans!15}]{R_y} & \gate[style={fill=ans!15}]{R_z} & \gate[4,style={fill=ans!15}]{\shortstack{CX\\pattern}} & \gate[style={fill=ans!15}]{R_y} & \gate[style={fill=ans!15}]{R_z} & \gate[4,style={fill=ans!15}]{\shortstack{CX\\pattern}} & \meter{} \\
+\lstick{$\ket{0}_{q_1}$} & & \gate[style={fill=ans!15}]{R_y} & \gate[style={fill=ans!15}]{R_z} & & \gate[style={fill=ans!15}]{R_y} & \gate[style={fill=ans!15}]{R_z} & & \\
+\lstick{\vdots} \setwiretype{n} & & \vdots & \vdots & & \vdots & \vdots & & \\
+\lstick{$\ket{0}_{q_{n-1}}$} & & \gate[style={fill=ans!15}]{R_y} & \gate[style={fill=ans!15}]{R_z} & & \gate[style={fill=ans!15}]{R_y} & \gate[style={fill=ans!15}]{R_z} & &
+\end{quantikz}}\\[3pt]
+{\footnotesize Each layer: trainable $R_y(\theta)R_z(\theta)$ on every qubit, then the CX pattern\\
+($2nL$ parameters). Only $q_0$ is measured: $P(\text{class }1)=P(q_0=1)$.\\
+The original model is $n=2$, \texttt{angle}, \texttt{linear} (2 CX).}
+\end{minipage}
+\\[14pt]
+% ---------------- (c) entanglement ----------------
+\begin{minipage}[t]{9.4cm}
+\panel{(c) CX patterns (4 qubits shown; same as Qiskit \texttt{n\_local})}\\[4pt]
+\begin{tabular}{@{}c@{\hspace{8pt}}c@{\hspace{8pt}}c@{}}
+{\small\texttt{linear}} & {\small\texttt{circular}} & {\small\texttt{full}}\\
+\begin{quantikz}[row sep=0.17cm, column sep=0.14cm]
+\lstick{$q_0$} & \ctrl{1} & & & \\
+\lstick{$q_1$} & \targ{} & \ctrl{1} & & \\
+\lstick{$q_2$} & & \targ{} & \ctrl{1} & \\
+\lstick{$q_3$} & & & \targ{} &
+\end{quantikz}
+&
+\begin{quantikz}[row sep=0.17cm, column sep=0.14cm]
+& \targ{} & \ctrl{1} & & & \\
+& & \targ{} & \ctrl{1} & & \\
+& & & \targ{} & \ctrl{1} & \\
+& \ctrl{-3} & & & \targ{} &
+\end{quantikz}
+&
+\begin{quantikz}[row sep=0.17cm, column sep=0.14cm]
+& \ctrl{1} & \ctrl{2} & & \ctrl{3} & & & \\
+& \targ{} & & \ctrl{1} & & \ctrl{2} & & \\
+& & \targ{} & \targ{} & & & \ctrl{1} & \\
+& & & & \targ{} & \targ{} & \targ{} &
+\end{quantikz}\\
+{\footnotesize $n-1$ CX} & {\footnotesize $n$ CX} & {\footnotesize $n(n-1)/2$ CX}
+\end{tabular}\\[3pt]
+{\footnotesize On 2 qubits all three are the same single CX. \texttt{linear} at $L=2$: only\\
+$q_0,q_1$ can influence the measured qubit (light cone), so features on\\
+$q_2,\dots$ are ignored; \texttt{circular} and \texttt{full} reach every qubit.}
+\end{minipage}
+&
+% ---------------- (d) inputs ----------------
+\begin{minipage}[t]{9.4cm}
+\panel{(d) Which input each qubit encodes}\\[6pt]
+{\small
+\begin{tabular}{@{}lll@{}}
+\textbf{PCA} ($n=2,3,4$) & $q_k \leftarrow$ principal component $k{+}1$ & 21 models\\[3pt]
+\textbf{Raw}, $n=4$ & $q_0\ldots q_3 \leftarrow x_0\,x_1\,x_2\,x_3$ & \multirow{2}{*}{18 models}\\
+\textbf{Raw}, $n=8$ & $q_0\ldots q_7 \leftarrow x_0\,x_1\,x_2\,x_3\,x_0\,x_1\,x_2\,x_3$ &\\
+\end{tabular}\\[4pt]
+}
+{\footnotesize Raw features (standardised, no PCA): $x_0$ sepal length, $x_1$ sepal width,\\
+$x_2$ petal length, $x_3$ petal width. On 8 qubits every feature is encoded\\
+twice. Grid: qubits $\times$ \{\texttt{angle}, \texttt{z}, \texttt{zz}\} $\times$ \{\texttt{linear}, \texttt{circular}, \texttt{full}\},\\
+duplicates on 2 qubits removed: $21 + 18 = 39$ architectures.\\[4pt]
+Logical CX count $=$ (pairs in pattern) $\times\,(L + 2\cdot[\texttt{zz}])$,\\
+e.g.\ q4 \texttt{zz} \texttt{full}: $6 \times (2+2) = 24$;\; q8 \texttt{zz} \texttt{full}: $28\times 4=112$.}
+\end{minipage}
+\end{tabular}
+\end{document}

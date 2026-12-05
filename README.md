@@ -212,6 +212,16 @@ Outputs: `results/<task>/architectures_raw/` (same files as the PCA sweep; `anal
 | `depth_ablation*.csv` | depth study |
 | `mitigation/<run>/` | config (backend, qubits, job id, times), counts, per-sample and summary tables, figure |
 
+## Final report
+
+`final_report/final_report.pdf` (IEEE format, 9 pages) is built from `final_report/final_report.tex`:
+
+```bash
+cd final_report && TEXINPUTS=./ieeetran: pdflatex final_report.tex && TEXINPUTS=./ieeetran: pdflatex final_report.tex
+```
+
+`IEEEtran.cls` (v1.8b, from CTAN) is included in `final_report/ieeetran/`. The figures are in `final_report/figures/`: copies of `results/figures/` plus `hardware_summary.png`, made by `python final_report/make_report_figures.py`. The circuit diagrams are in `final_report/circuits/`: `architectures_overview.tex` (the family, Fig. 1) and exact circuits of the three hardware models, made by `python final_report/circuits/draw_circuits.py`. Run both scripts from the repository root.
+
 ## NumPy cross-check and preview numbers
 
 `python tools/numpy_crosscheck.py` (2-qubit original model only) re-implements the circuit, the approximate noise model, TREX and ZNE in plain NumPy. It needs no Qiskit.
