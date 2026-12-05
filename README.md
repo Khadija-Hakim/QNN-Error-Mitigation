@@ -222,6 +222,11 @@ cd final_report && TEXINPUTS=./ieeetran: pdflatex final_report.tex && TEXINPUTS=
 
 `IEEEtran.cls` (v1.8b, from CTAN) is included in `final_report/ieeetran/`. The figures are in `final_report/figures/`: copies of `results/figures/` plus `hardware_summary.png`, made by `python final_report/make_report_figures.py`. The circuit diagrams are in `final_report/circuits/`: `architectures_overview.tex` (the family, Fig. 1) and exact circuits of the three hardware models, made by `python final_report/circuits/draw_circuits.py`. Run both scripts from the repository root.
 
+### Presentation slides
+
+The final presentation (19 slides with speaker notes, built from the report and its figures) is at
+https://claude.ai/artifact/14oLrNcnem4b19xLnw7JUr. It can be downloaded there as PowerPoint or PDF.
+
 ## NumPy cross-check and preview numbers
 
 `python tools/numpy_crosscheck.py` (2-qubit original model only) re-implements the circuit, the approximate noise model, TREX and ZNE in plain NumPy. It needs no Qiskit.
