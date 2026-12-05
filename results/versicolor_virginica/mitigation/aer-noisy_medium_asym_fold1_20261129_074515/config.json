@@ -1,0 +1,34 @@
+{
+  "task": "versicolor_virginica",
+  "fold": 1,
+  "fold_file": "results/versicolor_virginica/fold_data/fold_1.npz",
+  "n_samples": 20,
+  "shots": 1000,
+  "factors": [
+    1,
+    3,
+    5
+  ],
+  "backend_spec": "aer-noisy:medium_asym",
+  "backend_name": "aer-noisy:medium_asym",
+  "backend_kind": "aer",
+  "noise_settings": {
+    "p1": 0.01,
+    "p2": 0.02,
+    "p_readout_01": 0.01,
+    "p_readout_10": 0.05
+  },
+  "layout": [
+    0,
+    1
+  ],
+  "qubit_pair_info": {},
+  "physical_qubits_used": [],
+  "n_circuits": 122,
+  "total_shots": 122000,
+  "transpile_seconds": 0.08718204999604495,
+  "seed": 1234,
+  "started": "2026-11-29T07:45:15",
+  "wall_seconds": 0.23282662899873685,
+  "finished": "2026-11-29T07:45:15"
+}

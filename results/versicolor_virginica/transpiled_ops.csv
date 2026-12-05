@@ -1,0 +1,7 @@
+condition,sx,rz,cx,measure,depth
+Ideal finite-shot,8,8,2,1,11
+Noise: low,8,8,2,1,11
+Noise: medium,8,8,2,1,11
+Noise: high,8,8,2,1,11
+Noise: very_high,8,8,2,1,11
+Noise: medium_asym,8,8,2,1,11

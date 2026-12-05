@@ -1,0 +1,91 @@
+{
+  "task": "versicolor_virginica",
+  "fold": 1,
+  "fold_file": "results/versicolor_virginica/architectures/fold_data/q2_angle_linear_d2/fold_1.npz",
+  "arch_name": "q2_angle_linear_d2",
+  "arch": {
+    "feature_map": "angle",
+    "entanglement": "linear"
+  },
+  "n_qubits": 2,
+  "depth": 2,
+  "n_samples": 20,
+  "sample_indices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+  ],
+  "shots": 1000,
+  "factors": [
+    1,
+    3,
+    5
+  ],
+  "backend_spec": "ibm:ibm_marrakesh",
+  "backend_name": "ibm_marrakesh",
+  "backend_kind": "ibm",
+  "noise_settings": null,
+  "layout": [
+    56,
+    43
+  ],
+  "qubit_pair_info": {
+    "two_qubit_gate": "cz",
+    "two_qubit_error": 0.0019095649406619675,
+    "readout_error_q0": 0.004638671875,
+    "readout_error_q1": 0.00537109375
+  },
+  "physical_qubits_used": [
+    [
+      56,
+      43
+    ]
+  ],
+  "n_circuits": 122,
+  "total_shots": 122000,
+  "transpile_seconds": 4.008824427997752,
+  "seed": 1234,
+  "started": "2026-12-04T06:23:23",
+  "job_id": "dc91c3caia7s73ep5e80",
+  "submitted_unix": 1796347405.8497138,
+  "quantum_seconds": 35.0,
+  "usage_metrics": {
+    "qpu_charge_time_seconds": 35,
+    "value": 0.570538,
+    "unit": "resource_units",
+    "status": "complete",
+    "details": [
+      {
+        "value": 0.570538,
+        "unit": "resource_units",
+        "metric": {
+          "id": "caffe3ca-729c-5750-8777-df63bbf8bfd9",
+          "value": 35
+        }
+      }
+    ]
+  },
+  "timestamps": {
+    "created": "2026-12-04T01:23:26.044425Z",
+    "finished": "2026-12-04T01:24:21.133429Z",
+    "running": "2026-12-04T01:23:27.387736Z"
+  },
+  "finished": "2026-12-04T06:24:23"
+}

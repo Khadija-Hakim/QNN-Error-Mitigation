@@ -1,0 +1,6 @@
+relation,spearman_rho,p_value,n_architectures
+ideal accuracy vs logical CX,0.16701470476873698,0.5077210212929418,18
+aer_medium d_prob vs executed 2q,0.7061403935762797,0.001055975408289578,18
+aer_medium attenuation vs executed 2q,0.6749871409185025,0.00211666797146508,18
+fake_torino d_prob vs executed 2q,0.9441039316876669,4.017777656944366e-09,18
+fake_torino attenuation vs executed 2q,0.9534207468030057,9.62352979308478e-10,18

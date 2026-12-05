@@ -1,0 +1,140 @@
+{
+  "task": "versicolor_virginica",
+  "fold": 1,
+  "fold_file": "results/versicolor_virginica/architectures_raw/fold_data/q8_z_circular_d2/fold_1.npz",
+  "arch_name": "q8_z_circular_d2",
+  "features": "raw",
+  "arch": {
+    "feature_map": "z",
+    "entanglement": "circular"
+  },
+  "n_qubits": 8,
+  "depth": 2,
+  "n_samples": 20,
+  "sample_indices": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+  ],
+  "shots": 1000,
+  "factors": [
+    1,
+    3,
+    5
+  ],
+  "backend_spec": "ibm:ibm_fez",
+  "backend_name": "ibm_fez",
+  "backend_kind": "ibm",
+  "noise_settings": null,
+  "layout": [
+    124,
+    123,
+    136,
+    143,
+    144,
+    145,
+    146,
+    147
+  ],
+  "qubit_pair_info": {
+    "chain_score": 0.07097385662262903,
+    "readout_errors": [
+      0.004638671875,
+      0.0059814453125,
+      0.0103759765625,
+      0.0045166015625,
+      0.00341796875,
+      0.0120849609375,
+      0.008056640625,
+      0.0057373046875
+    ],
+    "edge_errors": [
+      0.0023398501402966954,
+      0.002443596000295617,
+      0.0018604358556417733,
+      0.0020108537870783816,
+      0.001710622949643581,
+      0.0019182451612088092,
+      0.003880682415964176
+    ]
+  },
+  "physical_qubits_used": [
+    [
+      124,
+      123,
+      136,
+      143,
+      145,
+      127,
+      126,
+      125
+    ],
+    [
+      124,
+      123,
+      136,
+      143,
+      144,
+      127,
+      126,
+      125
+    ],
+    [
+      124,
+      136,
+      143,
+      144,
+      146,
+      127,
+      126,
+      125
+    ]
+  ],
+  "n_circuits": 122,
+  "total_shots": 122000,
+  "transpile_seconds": 2.497938597999564,
+  "seed": 1234,
+  "started": "2026-12-05T13:36:52",
+  "job_id": "dc9sq9o6hquc73a6k0m0",
+  "submitted_unix": 1796459815.9886296,
+  "quantum_seconds": 35.0,
+  "usage_metrics": {
+    "qpu_charge_time_seconds": 35,
+    "value": 0.583258,
+    "unit": "resource_units",
+    "status": "complete",
+    "details": [
+      {
+        "value": 0.583258,
+        "unit": "resource_units",
+        "metric": {
+          "id": "caffe3ca-729c-5750-8777-df63bbf8bfd9",
+          "value": 35
+        }
+      }
+    ]
+  },
+  "timestamps": {
+    "created": "2026-12-05T08:36:55.799529Z",
+    "finished": "2026-12-05T08:38:06.026872Z",
+    "running": "2026-12-05T08:36:57.553087Z"
+  },
+  "finished": "2026-12-05T13:38:09"
+}

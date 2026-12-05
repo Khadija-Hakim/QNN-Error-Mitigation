@@ -1,129 +1,120 @@
-import os
+"""Step 1: classical baselines + ideal (statevector) QNN training, 5-fold CV.
+
+Usage:
+    python main.py                               # Setosa vs Versicolor
+    python main.py --task versicolor_virginica   # harder pair
+
+Outputs in results/<task>/:
+    fold_metrics.csv        metrics per fold and model
+    model_summary.csv       mean / std across folds
+    ideal_probabilities.csv per-sample P(class 1) for every model
+    training_log.csv        QNN loss before/after, evaluations, time
+    fold_assignments.csv    which sample is in which fold
+    fold_data/fold_k.npz    test data + trained parameters (used by later scripts)
+"""
+import argparse
+import time
+
 import numpy as np
 import pandas as pd
-
-from sklearn.datasets import load_iris
-from sklearn.model_selection import StratifiedKFold
-from sklearn.preprocessing import StandardScaler
-from sklearn.decomposition import PCA
 from sklearn.linear_model import LogisticRegression
 from sklearn.svm import SVC
-from sklearn.metrics import (
-    accuracy_score, precision_score, recall_score, f1_score
-)
 
-from src.qnn import train_qnn, qnn_predict_proba, QNN_DEPTH
+from src.data import RANDOM_STATE, add_task_argument, iter_folds, load_task, results_dir
+from src.metrics import METRIC_COLUMNS, classification_metrics, margin_stats, summarize
+from src.qnn import QNN_DEPTH, qnn_predict_proba, train_qnn_with_info
 
-RANDOM_STATE = 42
-N_SPLITS = 5
 
-os.makedirs("results", exist_ok=True)
-os.makedirs("results/fold_data", exist_ok=True)
+def main():
+    parser = add_task_argument(argparse.ArgumentParser(description=__doc__))
+    parser.add_argument("--depth", type=int, default=QNN_DEPTH)
+    args = parser.parse_args()
 
-# Binary Iris: class 0 (Setosa) and class 1 (Versicolor).
-iris = load_iris()
-X = iris.data[iris.target < 2]
-y = iris.target[iris.target < 2]
+    out = results_dir(args.task)
+    fold_dir = results_dir(args.task, "fold_data")
 
-print("Dataset shape:", X.shape)
-print("Class distribution:", np.bincount(y))
+    X, y, names = load_task(args.task)
+    print(f"Task: {args.task}  (label 0 = {names[0]}, label 1 = {names[1]})")
+    print("Dataset shape:", X.shape, " class counts:", np.bincount(y))
 
-cv = StratifiedKFold(
-    n_splits=N_SPLITS, shuffle=True, random_state=RANDOM_STATE
-)
+    metric_rows, prob_rows, train_rows, assignment_rows = [], [], [], []
 
-results = []
-fold_assignments = []
+    for fold, train_idx, test_idx, X_train, X_test, y_train, y_test in iter_folds(X, y):
+        print(f"\n========== Fold {fold} ==========")
+        for index in train_idx:
+            assignment_rows.append({"sample_index": int(index), "fold": fold, "set": "train"})
+        for index in test_idx:
+            assignment_rows.append({"sample_index": int(index), "fold": fold, "set": "test"})
 
-for fold, (train_idx, test_idx) in enumerate(cv.split(X, y), start=1):
-    print(f"\n========== Fold {fold} ==========")
+        # Classical baseline 1: Logistic Regression.
+        logistic = LogisticRegression(max_iter=1000, random_state=RANDOM_STATE)
+        logistic.fit(X_train, y_train)
+        p_logistic = logistic.predict_proba(X_test)[:, 1]
 
-    X_train_raw, X_test_raw = X[train_idx], X[test_idx]
-    y_train, y_test = y[train_idx], y[test_idx]
+        # Classical baseline 2: RBF-SVM (labels from predict(), scores from
+        # the decision function mapped through Platt scaling).
+        svm = SVC(kernel="rbf", probability=True, random_state=RANDOM_STATE)
+        svm.fit(X_train, y_train)
+        p_svm = svm.predict_proba(X_test)[:, 1]
 
-    for index in train_idx:
-        fold_assignments.append({
-            "sample_index": int(index), "fold": fold, "set": "train"
-        })
-    for index in test_idx:
-        fold_assignments.append({
-            "sample_index": int(index), "fold": fold, "set": "test"
-        })
+        # QNN, trained once per fold on the ideal statevector simulator.
+        t0 = time.perf_counter()
+        params, info = train_qnn_with_info(
+            X_train, y_train, depth=args.depth, seed=RANDOM_STATE + fold
+        )
+        p_qnn = qnn_predict_proba(X_test, params, depth=args.depth)
+        info["inference_seconds"] = time.perf_counter() - t0 - info["train_seconds"]
+        train_rows.append({"fold": fold, "depth": args.depth, **info})
 
-    # Fit all preprocessing on training data only.
-    scaler = StandardScaler()
-    X_train_scaled = scaler.fit_transform(X_train_raw)
-    X_test_scaled = scaler.transform(X_test_raw)
-
-    pca = PCA(n_components=2)
-    X_train = pca.fit_transform(X_train_scaled)
-    X_test = pca.transform(X_test_scaled)
-
-    # Classical baseline 1: Logistic Regression.
-    logistic_model = LogisticRegression(
-        max_iter=1000, random_state=RANDOM_STATE
-    )
-    logistic_model.fit(X_train, y_train)
-    logistic_predictions = logistic_model.predict(X_test)
-
-    # Classical baseline 2: RBF-SVM.
-    svm_model = SVC(kernel="rbf")
-    svm_model.fit(X_train, y_train)
-    svm_predictions = svm_model.predict(X_test)
-
-    # Train one QNN per fold. These exact parameters are reused by run_noisy.py.
-    trained_params = train_qnn(
-        X_train, y_train, depth=QNN_DEPTH, seed=RANDOM_STATE + fold
-    )
-
-    qnn_probabilities = qnn_predict_proba(
-        X_test, trained_params, depth=QNN_DEPTH
-    )
-    qnn_predictions = (qnn_probabilities >= 0.5).astype(int)
-
-    # Save everything needed to reproduce the ideal/noisy comparison.
-    np.savez_compressed(
-        f"results/fold_data/fold_{fold}.npz",
-        X_test=X_test,
-        y_test=y_test,
-        params=trained_params,
-        depth=np.asarray(QNN_DEPTH),
-    )
-
-    model_predictions = {
-        "Logistic Regression": logistic_predictions,
-        "RBF-SVM": svm_predictions,
-        "QNN Ideal Simulator (exact)": qnn_predictions,
-    }
-
-    for model_name, predictions in model_predictions.items():
-        row = {
-            "fold": fold,
-            "model": model_name,
-            "accuracy": accuracy_score(y_test, predictions),
-            "precision": precision_score(
-                y_test, predictions, zero_division=0
-            ),
-            "recall": recall_score(y_test, predictions, zero_division=0),
-            "f1_score": f1_score(y_test, predictions, zero_division=0),
-        }
-        results.append(row)
-        print(
-            f"{model_name}: Accuracy = {row['accuracy']:.4f}, "
-            f"F1 = {row['f1_score']:.4f}"
+        # Untrained control: same circuit with every trainable angle = 0.
+        # If this already scores like the trained QNN, the encoding (not the
+        # training) is doing the classification.
+        p_untrained = qnn_predict_proba(
+            X_test, np.zeros_like(params), depth=args.depth
         )
 
-results_df = pd.DataFrame(results)
-results_df.to_csv("results/week1_results.csv", index=False)
+        np.savez_compressed(
+            f"{fold_dir}/fold_{fold}.npz",
+            X_test=X_test, y_test=y_test, test_index=test_idx,
+            params=params, depth=np.asarray(args.depth),
+        )
 
-fold_df = pd.DataFrame(fold_assignments)
-fold_df.to_csv("results/fold_assignments.csv", index=False)
+        models = {
+            "Logistic Regression": (p_logistic, logistic.predict(X_test)),
+            "RBF-SVM": (p_svm, svm.predict(X_test)),
+            "QNN untrained (theta=0)": (p_untrained, None),
+            "QNN ideal (exact)": (p_qnn, None),
+        }
+        for model, (probs, preds) in models.items():
+            row = {"fold": fold, "model": model,
+                   **classification_metrics(y_test, probs, preds),
+                   **margin_stats(probs)}
+            metric_rows.append(row)
+            print(f"{model:26s} acc={row['accuracy']:.3f} "
+                  f"log_loss={row['log_loss']:.3f} min_margin={row['min_margin']:.3f}")
 
-summary = results_df.groupby("model")[
-    ["accuracy", "precision", "recall", "f1_score"]
-].mean()
-summary.to_csv("results/model_summary.csv")
+        for i, sample in enumerate(test_idx):
+            prob_rows.append({
+                "fold": fold, "sample_index": int(sample), "y_true": int(y_test[i]),
+                "p_logistic": p_logistic[i], "p_svm": p_svm[i],
+                "p_qnn_untrained": p_untrained[i], "p_qnn_ideal": p_qnn[i],
+            })
+        print(f"QNN training: loss {info['initial_loss']:.3f} -> {info['final_loss']:.3f}, "
+              f"{info['n_function_evals']} evaluations, max |theta| {info['max_abs_param']:.3f}")
 
-print("\n========== Average Results ==========")
-print(summary)
-print("\nSaved baseline results and reusable fold data.")
+    metrics = pd.DataFrame(metric_rows)
+    metrics.to_csv(f"{out}/fold_metrics.csv", index=False)
+    summary = summarize(metrics, ["model"], METRIC_COLUMNS)
+    summary.to_csv(f"{out}/model_summary.csv", index=False)
+    pd.DataFrame(prob_rows).to_csv(f"{out}/ideal_probabilities.csv", index=False)
+    pd.DataFrame(train_rows).to_csv(f"{out}/training_log.csv", index=False)
+    pd.DataFrame(assignment_rows).to_csv(f"{out}/fold_assignments.csv", index=False)
+
+    print("\n========== Mean across folds ==========")
+    cols = ["model", "accuracy_mean", "accuracy_std", "log_loss_mean", "min_margin_mean"]
+    print(summary[cols].to_string(index=False))
+    print(f"\nSaved results to {out}/")
+
+
+if __name__ == "__main__":
+    main()

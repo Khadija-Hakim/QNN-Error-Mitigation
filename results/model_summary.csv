@@ -1,4 +1,0 @@
-model,accuracy,precision,recall,f1_score
-Logistic Regression,1,1,1,1
-QNN Ideal Simulator,1,1,1,1
-RBF-SVM,1,1,1,1

@@ -1,101 +1,79 @@
-import os
-import numpy as np
+"""Step 3: circuit-depth ablation. Retrains the QNN at depths 1-3 and compares
+ideal (exact and finite-shot) with medium-noise inference.
+
+Usage:
+    python run_ablation.py
+    python run_ablation.py --task versicolor_virginica
+
+Outputs in results/<task>/: depth_ablation.csv, depth_ablation_summary.csv
+"""
+import argparse
+
 import pandas as pd
 
-from sklearn.datasets import load_iris
-from sklearn.model_selection import StratifiedKFold
-from sklearn.preprocessing import StandardScaler
-from sklearn.decomposition import PCA
-from sklearn.metrics import (
-    accuracy_score, precision_score, recall_score, f1_score
+from src.data import RANDOM_STATE, add_task_argument, iter_folds, load_task, results_dir
+from src.metrics import (
+    METRIC_COLUMNS, classification_metrics, margin_stats,
+    probability_deviation, summarize,
 )
-
-from src.qnn import train_qnn
 from src.noisy_simulation import (
-    make_simulator, predict_shot_probabilities
+    NOISE_LEVELS, make_simulator, predict_shot_probabilities,
 )
+from src.qnn import qnn_predict_proba, train_qnn_with_info
 
-RANDOM_STATE = 42
-N_SPLITS = 5
 DEPTHS = [1, 2, 3]
-SHOTS = 1000
 
-# A single, explicitly specified medium-noise condition for the depth study.
-MEDIUM_NOISE = {"p1": 0.01, "p2": 0.02, "p_readout": 0.03}
 
-iris = load_iris()
-X = iris.data[iris.target < 2]
-y = iris.target[iris.target < 2]
+def main():
+    parser = add_task_argument(argparse.ArgumentParser(description=__doc__))
+    parser.add_argument("--shots", type=int, default=1000)
+    parser.add_argument("--noise", default="medium", choices=list(NOISE_LEVELS))
+    args = parser.parse_args()
+    out = results_dir(args.task)
 
-cv = StratifiedKFold(
-    n_splits=N_SPLITS, shuffle=True, random_state=RANDOM_STATE
-)
+    X, y, _ = load_task(args.task)
+    rows = []
+    for fold, _, _, X_train, X_test, y_train, y_test in iter_folds(X, y):
+        for depth in DEPTHS:
+            print(f"Fold {fold}, depth {depth} ...")
+            params, info = train_qnn_with_info(
+                X_train, y_train, depth=depth, seed=RANDOM_STATE + fold + depth
+            )
+            exact = qnn_predict_proba(X_test, params, depth)
+            ideal, ops_ideal = predict_shot_probabilities(
+                X_test, params, depth, make_simulator(None, 3000 + fold + depth),
+                shots=args.shots, seed=3000 + fold + depth, return_info=True,
+            )
+            noisy, ops_noisy = predict_shot_probabilities(
+                X_test, params, depth,
+                make_simulator(NOISE_LEVELS[args.noise], 4000 + fold + depth),
+                shots=args.shots, seed=4000 + fold + depth, return_info=True,
+            )
+            for name, probs, ops in [
+                ("Ideal exact", exact, None),
+                ("Ideal finite-shot", ideal, ops_ideal),
+                (f"Noise: {args.noise}", noisy, ops_noisy),
+            ]:
+                rows.append({
+                    "fold": fold, "depth": depth, "condition": name,
+                    "final_train_loss": info["final_loss"],
+                    "transpiled_depth": None if ops is None else ops["depth"],
+                    "cx_count": None if ops is None else ops.get("cx", 0),
+                    **classification_metrics(y_test, probs),
+                    **probability_deviation(probs, exact),
+                    **margin_stats(probs),
+                })
 
-def metrics(y_true, probabilities):
-    predictions = (probabilities >= 0.5).astype(int)
-    return {
-        "accuracy": accuracy_score(y_true, predictions),
-        "precision": precision_score(y_true, predictions, zero_division=0),
-        "recall": recall_score(y_true, predictions, zero_division=0),
-        "f1_score": f1_score(y_true, predictions, zero_division=0),
-    }
+    results = pd.DataFrame(rows)
+    results.to_csv(f"{out}/depth_ablation.csv", index=False)
+    summary = summarize(
+        results, ["depth", "condition"],
+        METRIC_COLUMNS + ["final_train_loss", "transpiled_depth", "cx_count"],
+    )
+    summary.to_csv(f"{out}/depth_ablation_summary.csv", index=False)
+    print(summary[["depth", "condition", "accuracy_mean", "d_prob_mean",
+                   "transpiled_depth_mean"]].to_string(index=False))
 
-rows = []
 
-for fold, (train_idx, test_idx) in enumerate(cv.split(X, y), start=1):
-    X_train_raw, X_test_raw = X[train_idx], X[test_idx]
-    y_train, y_test = y[train_idx], y[test_idx]
-
-    scaler = StandardScaler()
-    X_train_scaled = scaler.fit_transform(X_train_raw)
-    X_test_scaled = scaler.transform(X_test_raw)
-
-    pca = PCA(n_components=2)
-    X_train = pca.fit_transform(X_train_scaled)
-    X_test = pca.transform(X_test_scaled)
-
-    for depth in DEPTHS:
-        print(f"Training fold {fold}, circuit depth {depth}...")
-        params = train_qnn(
-            X_train, y_train, depth=depth,
-            seed=RANDOM_STATE + fold + depth
-        )
-
-        ideal_simulator = make_simulator(
-            noise_settings=None, seed=3000 + fold + depth
-        )
-        ideal_probs = predict_shot_probabilities(
-            X_test, params, depth, ideal_simulator,
-            shots=SHOTS, seed=3000 + fold + depth
-        )
-        rows.append({
-            "fold": fold, "depth": depth,
-            "condition": "Ideal finite-shot",
-            **metrics(y_test, ideal_probs),
-        })
-
-        noisy_simulator = make_simulator(
-            noise_settings=MEDIUM_NOISE,
-            seed=4000 + fold + depth,
-        )
-        noisy_probs = predict_shot_probabilities(
-            X_test, params, depth, noisy_simulator,
-            shots=SHOTS, seed=4000 + fold + depth
-        )
-        rows.append({
-            "fold": fold, "depth": depth,
-            "condition": "Medium noise",
-            **metrics(y_test, noisy_probs),
-        })
-
-results = pd.DataFrame(rows)
-results.to_csv("results/depth_ablation.csv", index=False)
-
-summary = results.groupby(["depth", "condition"])[
-    ["accuracy", "precision", "recall", "f1_score"]
-].mean()
-summary.to_csv("results/depth_ablation_summary.csv")
-
-print("\n========== Depth ablation summary ==========")
-print(summary)
-print("\nSaved depth ablation CSV files.")
+if __name__ == "__main__":
+    main()
